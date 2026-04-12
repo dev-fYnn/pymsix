@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pymsix"
-version = "1.0.0"
+version = "1.1.1"
 description = "Cross-platform Python library for creating, extracting and signing MSIX packages"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.10"
 keywords = ["msix", "appx", "windows", "installer", "packaging", "signing", "codesign"]
 classifiers = [
@@ -17,7 +17,8 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
-    "Operating System :: OS Independent",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
 ]
 
 [project.urls]
@@ -27,3 +28,6 @@ Issues = "https://github.com/dev-fYnn/pymsix/issues"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["msix*"]
+
+[tool.setuptools.package-data]
+msix = ["bin/makemsix"]

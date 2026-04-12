@@ -2,16 +2,12 @@
 msix/packer.py
 --------------
 Cross-platform MSIX packer using:
-  - Windows  : makeappx.exe  (from Windows SDK, auto-detected)
-  - Linux    : makemsix      (built from microsoft/msix-packaging via cmake)
-  - macOS    : makemsix      (same)
-
-The binary is only built once and cached in ~/.cache/pymsix/.
+  - Windows : makeappx.exe  (from Windows SDK, auto-detected)
+  - Linux   : makemsix      (bundled with this package in pymsix/bin/)
 
 Signing uses:
-  - Windows  : signtool.exe  (from Windows SDK, auto-detected)
-  - Linux    : osslsigncode  (installed via package manager)
-  - macOS    : osslsigncode  (installed via Homebrew)
+  - Windows : signtool.exe  (from Windows SDK, auto-detected)
+  - Linux   : osslsigncode  (installed via package manager)
 """
 
 from __future__ import annotations
@@ -26,8 +22,6 @@ from pathlib import Path
 from typing import Optional
 
 
-MSIX_SDK_REPO = "https://github.com/microsoft/msix-packaging.git"
-MSIX_SDK_TAG = "master"
 CACHE_DIR = Path.home() / ".cache" / "pymsix"
 BINARY_NAME = "makemsix"
 
@@ -38,107 +32,34 @@ _WIN_SDK_ROOTS = [
     r"C:\Program Files\Windows Kits\10\bin",
 ]
 
+_BUNDLED_BINARY = Path(__file__).parent / "bin" / BINARY_NAME
 
-def _find_makeappx_windows() -> Optional[Path]:
-    """Search common Windows SDK locations for makeappx.exe."""
+
+def _find_windows_sdk_binary(name: str) -> Optional[Path]:
     for root in _WIN_SDK_ROOTS:
         root_path = Path(root)
         if not root_path.exists():
             continue
+
+        candidate = root_path / name
+        if candidate.exists():
+            return candidate
+
         for child in sorted(root_path.iterdir(), reverse=True):
             for arch in ["x64", "x86", "arm64"]:
-                candidate = child / arch / "makeappx.exe"
+                candidate = child / arch / name
                 if candidate.exists():
                     return candidate
-    found = shutil.which("makeappx")
-    return Path(found) if found else None
 
+    found = shutil.which(name)
+    return Path(found) if found else None
 
 def _cached_binary() -> Optional[Path]:
     """Return the cached makemsix binary if it exists."""
-    binary = CACHE_DIR / ("makeappx.exe" if platform.system() == "Windows" else BINARY_NAME)
+    binary = CACHE_DIR / BINARY_NAME
     if binary.exists() and os.access(binary, os.X_OK):
         return binary
     return None
-
-
-def _build_makemsix() -> Path:
-    """
-    Clone microsoft/msix-packaging and compile makemsix.
-    Requires: git, cmake, a C++ compiler (clang or gcc).
-    Returns the path to the compiled binary.
-    """
-    system = platform.system()
-    if system == "Windows":
-        raise RuntimeError(
-            "Auto-build is not supported on Windows. "
-            "Install the Windows 10 SDK to get makeappx.exe:\n"
-            "https://developer.microsoft.com/en-us/windows/downloads/windows-sdk/"
-        )
-
-    print("[pymsix] makemsix not found — building from source (one-time setup).")
-    print("[pymsix] This requires: git, cmake, clang or gcc, libssl-dev, libicu-dev")
-
-    _check_build_dependencies()
-
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    src_dir = CACHE_DIR / "msix-packaging-src"
-
-    if not src_dir.exists():
-        print(f"[pymsix] Cloning {MSIX_SDK_REPO} …")
-        _run(["git", "clone", "--depth", "1", "--branch", MSIX_SDK_TAG,
-              MSIX_SDK_REPO, str(src_dir)])
-    else:
-        print("[pymsix] Updating existing clone …")
-        _run(["git", "-C", str(src_dir), "pull", "--ff-only"])
-
-    build_dir = src_dir / "build"
-    if build_dir.exists():
-        shutil.rmtree(build_dir)
-    build_dir.mkdir()
-
-    if system in ["Linux", "Darwin"]:
-        _cmake_build(src_dir, build_dir)
-    else:
-        raise RuntimeError(f"Unsupported platform: {system}")
-
-    candidates = [p for p in src_dir.rglob(BINARY_NAME) if p.is_file()]
-    if not candidates:
-        raise RuntimeError(
-            "Build finished but makemsix binary was not found. "
-            f"Check build output in: {build_dir}"
-        )
-
-    dest = CACHE_DIR / BINARY_NAME
-    shutil.copy2(candidates[0], dest)
-    dest.chmod(0o755)
-    print(f"[pymsix] Binary cached at: {dest}")
-    return dest
-
-
-def _cmake_build(src_dir: Path, build_dir: Path) -> None:
-    """Generic cmake configure + build for Linux and macOS."""
-    _run([
-        "cmake", str(src_dir),
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DMSIX_PACK=ON",
-        "-DUSE_VALIDATION_PARSER=ON",
-    ], cwd=str(build_dir))
-
-    threads = str(os.cpu_count() or 2)
-    _run(["make", f"-j{threads}"], cwd=str(build_dir))
-
-
-def _check_build_dependencies() -> None:
-    """Raise if required build tools are missing."""
-    if not (shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")):
-        print("[pymsix] WARNING: No C++ compiler found (clang/gcc). Build will likely fail.")
-    for tool in ["git", "cmake"]:
-        if not shutil.which(tool):
-            raise RuntimeError(
-                f"[pymsix] Required build tool not found: '{tool}'. "
-                "Please install it before using pymsix on this platform."
-            )
 
 
 def _resolve_binary(custom_path: Optional[str | Path] = None) -> Path:
@@ -148,10 +69,15 @@ def _resolve_binary(custom_path: Optional[str | Path] = None) -> Path:
     Resolution order:
       1. ``custom_path`` argument
       2. ``PYMSIX_BINARY`` environment variable
-      3. Already-cached binary  (~/.cache/pymsix/)
-      4. Windows SDK makeappx.exe  (Windows only)
-      5. Build from source         (Linux / macOS)
+      3. Windows → makeappx.exe  (auto-detected in Windows SDK)
+      4. Linux   → bundled binary (pymsix/bin/makemsix)
     """
+    system = platform.system()
+    if system not in ("Windows", "Linux"):
+        raise RuntimeError(
+            f"Unsupported platform: {system}. pymsix supports Windows and Linux only."
+        )
+
     if custom_path is not None:
         p = Path(custom_path)
         if not p.exists():
@@ -170,13 +96,10 @@ def _resolve_binary(custom_path: Optional[str | Path] = None) -> Path:
         print(f"[pymsix] Using binary from PYMSIX_BINARY: {p}")
         return p
 
-    if platform.system() == "Windows":
-        found = _find_makeappx_windows()
+    if system == "Windows":
+        found = _find_windows_sdk_binary("makeappx.exe")
         if found:
             return found
-        cached = _cached_binary()
-        if cached:
-            return cached
         raise RuntimeError(
             "makeappx.exe not found. Options:\n"
             "  a) Install the Windows 10 SDK: "
@@ -185,25 +108,17 @@ def _resolve_binary(custom_path: Optional[str | Path] = None) -> Path:
             "  c) Set env var:             set PYMSIX_BINARY=C:\\...\\makeappx.exe"
         )
 
-    cached = _cached_binary()
-    if cached:
-        return cached
-    return _build_makemsix()
+    if _BUNDLED_BINARY.exists() and os.access(_BUNDLED_BINARY, os.X_OK):
+        return _BUNDLED_BINARY
 
-
-def _find_signtool_windows() -> Optional[Path]:
-    """Search common Windows SDK locations for signtool.exe."""
-    for root in _WIN_SDK_ROOTS:
-        root_path = Path(root)
-        if not root_path.exists():
-            continue
-        for child in sorted(root_path.iterdir(), reverse=True):
-            for arch in ["x64", "x86", "arm64"]:
-                candidate = child / arch / "signtool.exe"
-                if candidate.exists():
-                    return candidate
-    found = shutil.which("signtool")
-    return Path(found) if found else None
+    raise RuntimeError(
+        f"[pymsix] Bundled makemsix binary not found at: {_BUNDLED_BINARY}\n"
+        "The package installation may be incomplete or corrupt. Re-install pymsix:\n"
+        "  pip install --force-reinstall pymsix\n"
+        "Or provide the binary manually:\n"
+        "  a) Pass the path directly:  MsixPacker(binary='/path/to/makemsix')\n"
+        "  b) Set env var:             export PYMSIX_BINARY=/path/to/makemsix"
+    )
 
 
 def _resolve_signing_binary(custom_path: Optional[str | Path] = None) -> Path:
@@ -213,9 +128,15 @@ def _resolve_signing_binary(custom_path: Optional[str | Path] = None) -> Path:
     Resolution order:
       1. ``custom_path`` argument
       2. ``PYMSIX_SIGN_BINARY`` environment variable
-      3. Windows  → signtool.exe  (auto-detected in Windows SDK)
-      4. Linux / macOS → osslsigncode (must be on PATH)
+      3. Windows → signtool.exe  (auto-detected in Windows SDK)
+      4. Linux   → osslsigncode  (must be on PATH)
     """
+    system = platform.system()
+    if system not in ("Windows", "Linux"):
+        raise RuntimeError(
+            f"Unsupported platform: {system}. pymsix supports Windows and Linux only."
+        )
+
     if custom_path is not None:
         p = Path(custom_path)
         if not p.exists():
@@ -234,10 +155,8 @@ def _resolve_signing_binary(custom_path: Optional[str | Path] = None) -> Path:
         print(f"[pymsix] Using signing binary from PYMSIX_SIGN_BINARY: {p}")
         return p
 
-    system = platform.system()
-
     if system == "Windows":
-        found = _find_signtool_windows()
+        found = _find_windows_sdk_binary("signtool.exe")
         if found:
             return found
         raise RuntimeError(
@@ -252,13 +171,10 @@ def _resolve_signing_binary(custom_path: Optional[str | Path] = None) -> Path:
     if found:
         return Path(found)
 
-    install_hint = (
-        "  brew install osslsigncode" if system == "Darwin"
-        else "  sudo apt install osslsigncode   # Debian/Ubuntu\n"
-             "  sudo dnf install osslsigncode   # Fedora/RHEL"
-    )
     raise RuntimeError(
-        f"osslsigncode not found. Install it with:\n{install_hint}\n"
+        "osslsigncode not found. Install it with:\n"
+        "  sudo apt install osslsigncode   # Debian/Ubuntu\n"
+        "  sudo dnf install osslsigncode   # Fedora/RHEL\n"
         "Or pass the path directly:  MsixPacker(sign_binary='/path/to/osslsigncode')\n"
         "Or set env var:             export PYMSIX_SIGN_BINARY=/path/to/osslsigncode"
     )
@@ -276,12 +192,15 @@ class MsixPacker:
     """
     High-level wrapper for creating, extracting, and signing MSIX packages.
 
+    Supported platforms: Windows, Linux.
+
     Parameters
     ----------
-    binary      : Optional path to ``makeappx.exe`` or ``makemsix``.
+    binary      : Optional path to ``makeappx.exe`` (Windows) or ``makemsix`` (Linux).
                   If omitted, the binary is resolved automatically.
+                  On Linux the bundled binary shipped with the package is used.
                   Can also be set via the ``PYMSIX_BINARY`` environment variable.
-    sign_binary : Optional path to ``signtool.exe`` or ``osslsigncode``.
+    sign_binary : Optional path to ``signtool.exe`` (Windows) or ``osslsigncode`` (Linux).
                   If omitted, the signing binary is resolved automatically.
                   An explicit path passed to ``sign()`` takes precedence over
                   this value. Can also be set via the ``PYMSIX_SIGN_BINARY``
@@ -335,7 +254,7 @@ class MsixPacker:
             )
         return result
 
-    def pack(self, content_dir: str | Path, output_package: str | Path, *, overwrite: bool = True, skip_validation: bool = False, hash_algorithm: str = "SHA256" ) -> Path:
+    def pack(self, content_dir: str | Path, output_package: str | Path, *, overwrite: bool = True, skip_validation: bool = False, hash_algorithm: str = "SHA256") -> Path:
         """
         Create an MSIX package from a directory.
 
@@ -381,7 +300,7 @@ class MsixPacker:
         output_dir      : Directory to extract into
         overwrite       : Overwrite existing output directory (default True, Windows only)
         skip_validation : Skip signature/cert validation (default False).
-                          On Windows uses ``/nv``, on Linux/macOS uses ``-ss``.
+                          On Windows uses ``/nv``, on Linux uses ``-ss``.
                           Useful when unpacking packages with untrusted or
                           self-signed certificates.
 
@@ -417,7 +336,7 @@ class MsixPacker:
         Sign an MSIX package in-place using a PFX certificate.
 
         On Windows, ``signtool.exe`` is used (auto-detected from the Windows SDK).
-        On Linux and macOS, ``osslsigncode`` is used and must be installed.
+        On Linux, ``osslsigncode`` is used and must be installed separately.
 
         Parameters
         ----------
@@ -482,7 +401,7 @@ class MsixPacker:
             )
 
     def _sign_osslsigncode(self, binary: Path, package: Path, pfx: Path, pfx_password: Optional[str], timestamp_url: str, digest_algorithm: str) -> None:
-        """Sign using osslsigncode (Linux / macOS). Signs in-place via a temp file."""
+        """Sign using osslsigncode (Linux). Signs in-place via a temp file."""
         with tempfile.NamedTemporaryFile(suffix=".msix", dir=package.parent, delete=True) as tmp:
             tmp_path = Path(tmp.name)
 
