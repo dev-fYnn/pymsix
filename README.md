@@ -11,11 +11,16 @@ Cross-platform Python library for creating, extracting and signing MSIX packages
 | **Windows** | [Windows 10 SDK](https://developer.microsoft.com/en-us/windows/downloads/windows-sdk/) |
 | **Linux** | `osslsigncode` (for signing) |
 
-On Linux, `makemsix` is bundled with the package and requires no additional setup.
+On Linux, `makemsix` is bundled with the package.
 
 ## Installation
 ```bash
 pip install pymsix
+```
+
+After installing on Linux, make the bundled binary executable:
+```bash
+chmod +x venv/lib/{python version}/site-packages/msix/bin/makemsix
 ```
 
 ## Usage
