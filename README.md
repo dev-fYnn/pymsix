@@ -18,10 +18,50 @@ On Linux, `makemsix` is bundled with the package.
 pip install pymsix
 ```
 
-After installing on Linux, make the bundled binary executable:
+### Linux: Preparing the bundled `makemsix` binary
+
+After installing on Linux, the bundled `makemsix` binary requires additional setup before it can run. You have two options:
+
+**Option A – Prepare the bundled binary**
+
+Run the following steps from within the package's `bin/` directory
+(e.g. `.../site-packages/msix/bin/`):
+
 ```bash
-chmod +x venv/lib/{python version}/site-packages/msix/bin/makemsix
+# 1. Set ownership and permissions
+sudo chown -R www-data:www-data makemsix
+sudo chown -R www-data:www-data libmsix.so
+sudo chmod +x makemsix
+sudo chmod +x libmsix.so
+
+# 2. Register the library path so the dynamic linker can find libmsix.so. Add the full path to the bin directory.
+echo ".../site-packages/msix/bin" \
+  | sudo tee /etc/ld.so.conf.d/makemsix.conf
+sudo ldconfig
+
+# 3. Verify all shared libraries are resolved
+ldd makemsix
+
+# 4. Install libicu74 if it is missing or reported as not found by ldd
+wget http://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu74_74.2-1ubuntu3_amd64.deb
+sudo dpkg -i libicu74_74.2-1ubuntu3_amd64.deb
+sudo ldconfig
+
+# 5. Verify again and do a test run
+ldd makemsix
+sudo ./makemsix
 ```
+
+> **Note:** The `libicu74` installation step is only necessary if `ldd makemsix` reports
+> `libicu74.so` as not found. Skip it if the library is already present on your system.
+
+**Option B – Build `makemsix` from source**
+
+Alternatively, you can compile `makemsix` yourself from the official Microsoft repository:
+[https://github.com/microsoft/msix-packaging](https://github.com/microsoft/msix-packaging)
+
+After building, pass the path to your custom binary via the `binary` constructor argument or
+the `PYMSIX_BINARY` environment variable (see [Binary Resolution Order](#binary-resolution-order)).
 
 ## Usage
 ```python
